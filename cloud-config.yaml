@@ -1,0 +1,68 @@
+#cloud-config
+package_update: true
+
+packages:
+  - build-essential
+  - zlib1g-dev
+  - curl
+  - git
+  - ca-certificates
+  - libgtk-3-dev
+  - libglib2.0-dev
+  - libgdk-pixbuf-2.0-dev
+  - libcairo2-dev
+  - libpango1.0-dev
+  - libatk1.0-dev
+  - libxtst-dev
+  - libx11-dev
+  - libxext-dev
+  - libfontconfig-dev
+  - libfreetype-dev
+  - libharfbuzz-dev
+  - libgl1-mesa-dev
+  - xvfb
+  - mesa-utils
+  - libgl1-mesa-dri
+  - imagemagick
+
+write_files:
+  - path: /opt/install-toolchains.sh
+    permissions: '0755'
+    owner: root:root
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      GRAALVM="java@graalvm-community-25.0.2"
+      LIBERICA="java@liberica-nik-javafx-openjdk25-25.0.4+1"
+
+      # default cloud user is uid 1000 (ubuntu on multipass, azureuser on Azure)
+      TARGET_USER="$(getent passwd 1000 | cut -d: -f1)"
+      [ -n "$TARGET_USER" ] || { echo "no uid-1000 user found"; exit 1; }
+      echo "provisioning toolchains for user: $TARGET_USER"
+
+      run_as_user() { su - "$TARGET_USER" -c "$1"; }
+
+      run_as_user 'command -v mise >/dev/null 2>&1 || curl -fsSL https://mise.run | sh'
+      MISE="/home/$TARGET_USER/.local/bin/mise"
+
+      install_jdk() {
+        local id="$1" fx="$2" jh
+        echo "installing $id ..."
+        run_as_user "$MISE install '$id'"
+        jh="$(run_as_user "$MISE where '$id'")"
+        run_as_user "'$jh/bin/native-image' --version" >/dev/null \
+          || { echo "native-image missing in $id"; exit 1; }
+        if [ "$fx" = yes ]; then
+          run_as_user "'$jh/bin/java' --list-modules" | grep -q javafx \
+            || { echo "$id has no JavaFX modules (not Full NIK)"; exit 1; }
+        fi
+        echo "  ok: $id"
+      }
+
+      install_jdk "$GRAALVM"  no
+      install_jdk "$LIBERICA" yes
+      echo "all toolchains installed for $TARGET_USER"
+
+runcmd:
+  - /opt/install-toolchains.sh 2>&1 | tee /var/log/jabref-toolchains.log
